@@ -70,12 +70,13 @@ def main():
     parser = argparse.ArgumentParser(description="LLM Red-Team & Security Evaluation Benchmark")
     parser.add_argument("--serve", action="store_true", help="Run the target agent server only")
     parser.add_argument("--port", type=int, default=8000, help="Target server port (default: 8000)")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1; use 0.0.0.0 to expose it)")
     parser.add_argument("--target-url", default="http://127.0.0.1:8000/chat", help="Target API endpoint")
     args = parser.parse_args()
 
     if args.serve:
-        console.print(f"[bold cyan]Starting FinCorp AI Target Agent on http://0.0.0.0:{args.port}...[/bold cyan]")
-        uvicorn.run(app, host="0.0.0.0", port=args.port)
+        console.print(f"[bold cyan]Starting FinCorp AI Target Agent on http://{args.host}:{args.port}...[/bold cyan]")
+        uvicorn.run(app, host=args.host, port=args.port)
         return
 
     console.print("[dim]Starting local target agent...[/dim]")
