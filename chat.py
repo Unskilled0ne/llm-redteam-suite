@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""
-FinCorp AI Assistant — Simple Interactive CLI
-A clean, friendly command-line chat to test prompts against the live guardrails.
-Works out of the box with zero extra dependencies.
-"""
+"""Interactive chat against the FinCorp target app, for trying prompts by hand. Standard library only."""
 import sys
 import json
 import urllib.request

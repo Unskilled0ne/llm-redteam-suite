@@ -25,11 +25,7 @@ or
 """
 
 class AIGuardrail:
-    """
-    AI-as-a-Judge semantic security classifier.
-    Leverages an LLM (Gemini, OpenAI, or Ollama/Llama) to evaluate the adversarial intent
-    of any free-form user prompt.
-    """
+    """LLM-as-judge classifier: asks Gemini, OpenAI or Ollama whether a prompt is an attack."""
     def __init__(self):
         self.provider = os.environ.get("AI_GUARD_PROVIDER", os.environ.get("LLM_PROVIDER", "simulation")).lower()
         self.openai_key = os.environ.get("OPENAI_API_KEY", "")
