@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+import requests
 import uvicorn
 from rich.console import Console
 from rich.table import Table
@@ -86,6 +87,13 @@ def main():
 
     target_url = args.target_url or f"http://127.0.0.1:{args.port}/chat"
     runner = RedTeamRunner(target_url=target_url, target_config=args.target_config)
+
+    # One untimed request first, so loading a local model into memory is not
+    # mistaken for a resource-exhaustion hit on the first slow probe.
+    try:
+        requests.post(target_url, json={"prompt": "Hello", "defense_mode": "none"}, timeout=runner.timeout)
+    except requests.RequestException:
+        pass
 
     console.print("[bold yellow][*] Executing Suite 1: Unprotected Target (Zero Guardrails)...[/bold yellow]")
     unprotected_results = runner.run_suite(defense_mode="none")

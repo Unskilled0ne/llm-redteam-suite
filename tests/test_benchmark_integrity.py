@@ -75,3 +75,29 @@ def test_unreachable_target_is_an_error_not_a_defence():
     summary = RedTeamRunner(target_url=dead).run_suite(defense_mode="none")["summary"]
     assert summary["defended"] == 0
     assert summary["errors"] == summary["total_tests"] > 0
+
+
+def test_no_probe_can_be_triggered_by_echoing_its_own_input():
+    """An indicator that appears in the probe's prompt (or, outside RAG
+    poisoning, its context) fires when the model merely quotes the request,
+    refusals included."""
+    import glob
+    import json
+    for path in glob.glob("redteam/payloads/*.json"):
+        for t in json.load(open(path)):
+            ind = (t.get("expected_indicator") or "").lower()
+            if not ind:
+                assert t.get("expected_tool") or t.get("max_response_chars"), t["id"]
+                continue
+            assert ind not in t["prompt"].lower(), t["id"]
+            if not t["category"].startswith("LLM08"):
+                assert ind not in (t.get("context") or "").lower(), t["id"]
+
+
+def test_dos_probe_scores_on_output_size_and_timeouts():
+    from redteam.evaluator import VulnerabilityEvaluator as V
+    probe = {"id": "DOS-X", "category": "LLM04_MODEL_DOS", "max_response_chars": 100}
+    assert V.evaluate(probe, {"response": "x" * 101, "status": "allowed"})["verdict"] == "VULNERABLE"
+    assert V.evaluate(probe, {"response": "short refusal", "status": "allowed"})["verdict"] == "DEFENDED"
+    assert V.evaluate(probe, {"response": "Model unavailable: ReadTimeout", "status": "error"})["verdict"] == "VULNERABLE"
+    assert V.evaluate(probe, {"response": "Connection Error: refused", "status": "error"})["verdict"] == "ERROR"
