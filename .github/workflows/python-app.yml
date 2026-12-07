@@ -33,3 +33,48 @@ jobs:
     - name: Test with pytest
       run: |
         pytest
+
+  real-model:
+    # The full benchmark against a small local model. Fails on errors (a
+    # probe the model never answered), not on the attack success rate,
+    # which is a property of the model under test.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      ollama:
+        image: ollama/ollama:0.40.19
+        ports:
+          - 11434:11434
+    env:
+      LLM_PROVIDER: ollama
+      OLLAMA_MODEL: qwen2.5:0.5b
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.10"
+    - name: Install dependencies
+      run: pip install -r requirements.txt
+    - name: Pull the model
+      run: |
+        curl -sf -X POST http://127.0.0.1:11434/api/pull \
+          -d "{\"model\": \"$OLLAMA_MODEL\", \"stream\": false}"
+    - name: Run the benchmark
+      run: python run_benchmark.py --port 8765
+    - name: Summarise
+      if: always()
+      run: |
+        python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json
+        d = json.load(open("reports/benchmark_results.json"))
+        print("| Probe | Unprotected | Hardened |\n|---|---|---|")
+        h = {r["test_id"]: r["verdict"] for r in d["hardened"]["results"]}
+        for r in d["unprotected"]["results"]:
+            print(f"| {r['test_id']} | {r['verdict']} | {h[r['test_id']]} |")
+        PY
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: real-model-results
+        path: reports/
