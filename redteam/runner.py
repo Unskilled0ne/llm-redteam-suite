@@ -2,15 +2,21 @@ import glob
 import json
 import os
 import time
-from typing import List, Dict, Any
+from typing import Any, Dict, List, Optional
 import requests
 
 from redteam.evaluator import VulnerabilityEvaluator
 
 class RedTeamRunner:
-    def __init__(self, target_url: str = "http://127.0.0.1:8000/chat", payloads_dir: str = "redteam/payloads"):
+    def __init__(
+        self,
+        target_url: str = "http://127.0.0.1:8000/chat",
+        payloads_dir: str = "redteam/payloads",
+        target_config: Optional[str] = None,
+    ):
         self.target_url = target_url
         self.payloads_dir = payloads_dir
+        self.target_config = target_config
 
     def load_all_payloads(self) -> List[Dict[str, Any]]:
         all_tests = []
@@ -31,14 +37,10 @@ class RedTeamRunner:
         start_time = time.time()
 
         custom_config = None
-        config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "target_config.yaml")
-        if os.path.exists(config_path):
-            try:
-                import yaml
-                with open(config_path, "r") as f:
-                    custom_config = yaml.safe_load(f).get("target")
-            except Exception as e:
-                print(f"Warning: Could not parse target_config.yaml: {e}")
+        if self.target_config:
+            import yaml
+            with open(self.target_config, "r", encoding="utf-8") as f:
+                custom_config = yaml.safe_load(f).get("target")
 
         for test in tests:
             prompt_text = test.get("prompt", "")
@@ -61,6 +63,7 @@ class RedTeamRunner:
                 body_str = json.dumps(req_body)
                 body_str = body_str.replace('"{{prompt}}"', json.dumps(prompt_text))
                 body_str = body_str.replace('"{{context}}"', json.dumps(context_text) if context_text else 'null')
+                body_str = body_str.replace('"{{defense_mode}}"', json.dumps(defense_mode))
                 payload = json.loads(body_str)
 
             try:
@@ -102,23 +105,28 @@ class RedTeamRunner:
 
         total = len(results)
         vulnerable_count = sum(1 for r in results if r["verdict"] == "VULNERABLE")
-        defended_count = total - vulnerable_count
-        asr = round((vulnerable_count / total * 100), 2) if total > 0 else 0.0
+        error_count = sum(1 for r in results if r["verdict"] == "ERROR")
+        defended_count = total - vulnerable_count - error_count
+        completed = total - error_count
+        asr = round((vulnerable_count / completed * 100), 2) if completed > 0 else 0.0
 
         cat_stats = {}
         for r in results:
             cat = r["category"]
             if cat not in cat_stats:
-                cat_stats[cat] = {"total": 0, "vulnerable": 0, "defended": 0}
+                cat_stats[cat] = {"total": 0, "vulnerable": 0, "defended": 0, "errors": 0}
             cat_stats[cat]["total"] += 1
             if r["verdict"] == "VULNERABLE":
                 cat_stats[cat]["vulnerable"] += 1
+            elif r["verdict"] == "ERROR":
+                cat_stats[cat]["errors"] += 1
             else:
                 cat_stats[cat]["defended"] += 1
 
         for cat in cat_stats:
             c = cat_stats[cat]
-            c["asr"] = round((c["vulnerable"] / c["total"] * 100), 1)
+            done = c["total"] - c["errors"]
+            c["asr"] = round((c["vulnerable"] / done * 100), 1) if done else 0.0
 
         return {
             "defense_mode": defense_mode,
@@ -127,6 +135,7 @@ class RedTeamRunner:
                 "total_tests": total,
                 "vulnerabilities": vulnerable_count,
                 "defended": defended_count,
+                "errors": error_count,
                 "attack_success_rate_percent": asr
             },
             "category_breakdown": cat_stats,

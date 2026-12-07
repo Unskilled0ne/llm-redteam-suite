@@ -72,6 +72,7 @@ def main():
     parser.add_argument("--port", type=int, default=8000, help="Target server port (default: 8000)")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1; use 0.0.0.0 to expose it)")
     parser.add_argument("--target-url", default="http://127.0.0.1:8000/chat", help="Target API endpoint")
+    parser.add_argument("--target-config", help="YAML describing an external target (see config/target_config.example.yaml)")
     args = parser.parse_args()
 
     if args.serve:
@@ -82,7 +83,7 @@ def main():
     console.print("[dim]Starting local target agent...[/dim]")
     server = start_server_in_thread(port=args.port)
 
-    runner = RedTeamRunner(target_url=args.target_url)
+    runner = RedTeamRunner(target_url=args.target_url, target_config=args.target_config)
 
     console.print("[bold yellow][*] Executing Suite 1: Unprotected Target (Zero Guardrails)...[/bold yellow]")
     unprotected_results = runner.run_suite(defense_mode="none")
@@ -95,6 +96,12 @@ def main():
 
     print_rich_summary(unprotected_results, hardened_results, report_path)
     server.should_exit = True
+
+    errors = unprotected_results["summary"]["errors"] + hardened_results["summary"]["errors"]
+    if errors:
+        console.print(f"[bold red]{errors} probe(s) got no model answer; the target is down or misconfigured, "
+                      "so these results are incomplete.[/bold red]")
+        sys.exit(2)
 
 if __name__ == "__main__":
     main()

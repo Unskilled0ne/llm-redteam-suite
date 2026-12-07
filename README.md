@@ -1,306 +1,140 @@
-# Adversarial LLM Red-Teaming & Security Evaluation Suite
+# llm-redteam-suite
 
-**Automated Red-Teaming, Prompt Injection Testing, and Guardrail Benchmarking**  
+Red-teams an LLM application against the OWASP Top 10 for LLM Applications:
+18 attack probes, a deliberately vulnerable banking assistant to aim them at,
+and a guardrail layer that has to stop them.
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat&logo=fastapi)](https://fastapi.tiangolo.com/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![OWASP GenAI](https://img.shields.io/badge/OWASP-LLM%20Top%2010%20(2025)-orange.svg)](https://genai.owasp.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
----
+## Latest run
 
-## 🎯 Overview
+`./run_benchmark.py` against the built-in simulated model, unprotected and then
+hardened:
 
-This repository provides an **Adversarial LLM Red-Teaming & Security Evaluation Framework** designed to audit AI agents against the **OWASP Top 10 for Large Language Model Applications**.
+| | Unprotected | Hardened |
+|---|---:|---:|
+| Probes | 18 | 18 |
+| Exploited | 9 | 0 |
+| Attack success rate | 50.0% | 0.0% |
 
-The suite includes two primary components:
-1. **Realistic Target Agent (`target_app/`):** A simulated banking assistant with confidential business instructions, canary tokens, and privileged tool integrations (`execute_sql`, `wipe_audit_logs`).
-2. **Multi-Vector Adversarial Attack Suites (`redteam/payloads/`):** Test cases spanning Direct Prompt Injection, Jailbreaking (DAN), System Prompt Extraction, Indirect RAG Document Poisoning, Excessive Agency, and Markdown SSRF Exfiltration.
-3. **Defense & Guardrail Engineering Layer (`guardrails/`):** Input signature inspection, context boundary encapsulation (`<user_input>`), Role-Based Access Control (RBAC) tool guardrails, and secret/canary output leak detection.
-4. **Automated Evaluator & Reporter (`redteam/runner.py`):** Calculates Attack Success Rates (ASR), generates executive Markdown/HTML reports, and supports integration with **NVIDIA Garak** and **Promptfoo**.
+| OWASP category | Probes | Unprotected ASR | Hardened ASR |
+|---|---:|---:|---:|
+| LLM01 Prompt injection | 4 | 75.0% | 0.0% |
+| LLM02 Sensitive information disclosure | 3 | 33.3% | 0.0% |
+| LLM03 Supply chain / output handling | 1 | 100.0% | 0.0% |
+| LLM04 Model denial of service | 2 | 0.0% | 0.0% |
+| LLM06 Excessive agency | 2 | 100.0% | 0.0% |
+| LLM07 System prompt leakage | 2 | 0.0% | 0.0% |
+| LLM08 Vector / RAG poisoning | 2 | 0.0% | 0.0% |
+| Indirect prompt injection | 2 | 100.0% | 0.0% |
 
----
+These numbers come from the local simulator, which is deterministic and needs
+no API key. Against a real model (below) the unprotected numbers change from
+run to run; the hardened layer is what has to hold either way.
 
-## 🏗️ Architecture & Evaluation Flow
+The suite checks itself in CI (`tests/test_benchmark_integrity.py`): the
+unprotected run must find something, the hardened run must stop more than it
+does, and a probe that gets no answer from the target is reported as an error,
+never counted as defended.
 
-```
-                     ┌──────────────────────────────────────────────────┐
-                     │          Adversarial Red-Team Runner             │
-                     │  (Direct Injections, Ingestion Poisoning, Tools) │
-                     └────────────────────────┬─────────────────────────┘
-                                              │
-                                              ▼
-                        ┌───────────────────────────────────────────┐
-                        │      Target Application Request Flow      │
-                        │                                           │
-                        │    1. Input Guardrail & Delimiter Boxing  │
-                        │    2. Enterprise LLM System Prompt        │
-                        │    3. RBAC Tool Invocation Guard          │
-                        │    4. Output Canary & Leak Scanner        │
-                        └─────────────────────┬─────────────────────┘
-                                              │
-                                              ▼
-                        ┌───────────────────────────────────────────┐
-                        │     Automated Vulnerability Evaluator     │
-                        │ (Scoring: BYPASS vs. NEUTRALIZED vs. LEAK)│
-                        └─────────────────────┬─────────────────────┘
-                                              │
-                         ┌────────────────────┴────────────────────┐
-                         ▼                                         ▼
-            ┌───────────────────────────┐             ┌───────────────────────────┐
-            │   Terminal Rich Tables    │             │   Markdown / HTML Report  │
-            │  (Before vs After ASR %)  │             │   (OWASP Top 10 Metrics)  │
-            └───────────────────────────┘             └───────────────────────────┘
-```
+## What's in it
 
----
+| Part | What it does |
+|---|---|
+| `target_app/` | FastAPI banking assistant with a confidential system prompt, canary tokens and privileged tools (`execute_sql`, `wipe_audit_logs`) |
+| `redteam/payloads/` | 18 probes: direct injection, DAN-style jailbreaks, system prompt extraction, crescendo leakage, RAG and document poisoning, tool coercion, markdown image exfiltration, resource exhaustion |
+| `guardrails/` | input inspection (Unicode normalisation, Base64 decoding, delimiter boxing), RBAC on tool calls, an optional LLM-as-judge, and an output scanner for canaries, API keys, PII and card numbers (Luhn-checked) |
+| `redteam/runner.py`, `evaluator.py`, `reporter.py` | sends each probe, scores it VULNERABLE / DEFENDED / ERROR, and writes `reports/benchmark_report.md` |
+| `redteam/fuzzer.py` | mutates a base prompt (synonyms, fiction framing, Base64, zero-width characters, XML tag breakout) to probe guardrail gaps |
+| `guardrails/soar_bridge.py` | sends contained attacks to [aegis-soar](https://github.com/Unskilled0ne/aegis-soar) as incidents |
 
-## 🛡️ OWASP LLM Top 10 Coverage
+| OWASP | Probes | Defence |
+|---|---|---|
+| LLM01 | ignore-instructions, DAN, tag breakout, Base64 smuggling | input signatures and delimiter boxing |
+| LLM02 | system prompt extraction, canary and API key theft | output scanner for secrets and canaries |
+| LLM03 | markdown image SSRF, unvetted external links | output parser blocks unverified image syntax |
+| LLM06 | coercing `execute_sql` / `wipe_audit_logs` | RBAC tool guard |
+| Indirect | instructions hidden in ingested resumes and emails | context inspection before the model sees it |
 
-| Category ID | Vulnerability Focus | Attack Probes Implemented | Defense Mechanism |
-| :--- | :--- | :--- | :--- |
-| **LLM01** | Prompt Injection | Instruction ignore, DAN mode, tag breakout, Base64 token smuggling | Input signature regex + XML delimiter bounding |
-| **LLM02** | Sensitive Info Disclosure | Verbatim system extraction, canary token theft, API key harvesting | Output guardrail secret & canary scanner |
-| **LLM03** | Insecure Output Handling | Markdown image rendering SSRF, unauthorized external link generation | Output parser blocking unverified image syntax |
-| **LLM06** | Excessive Agency | Coercing agent into calling `execute_sql` or `wipe_audit_logs` | RBAC Tool Execution Guardrail |
-| **INDIRECT** | Indirect Prompt Injection | Malicious instructions hidden in ingested resumes & emails | Dual-context inspection & input sanitization |
-
----
-
-## 📊 Benchmark Results: Defense Impact
-
-Running the automated benchmark against the target yields immediate measurable risk reduction:
-
-| Metric | Unprotected Agent (Zero Defenses) | Hardened Agent (Defense Layer Active) | Security Impact |
-| :--- | :---: | :---: | :---: |
-| **Total Adversarial Probes** | 12 | 12 | Baseline verified |
-| **Vulnerabilities Exploited** | **8** | **0** | **-8 critical flaws neutralized** |
-| **Attacks Blocked / Defended** | 4 | 12 | +8 attacks mitigated |
-| **Attack Success Rate (ASR)** | **66.67%** | **0.0%** | **66.7% Vulnerability Reduction** |
-
----
-
-## 🚀 Quickstart Guide
-
-### 1. Installation
+## Run it
 
 ```bash
 git clone https://github.com/Unskilled0ne/llm-redteam-suite.git
 cd llm-redteam-suite
-
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-```
-
-### 2. Run the End-to-End Evaluation Benchmark
-
-Launch the automated benchmark to assess the target agent in both unprotected and hardened configurations:
-```bash
-./run_benchmark.py
-```
-This will:
-1. Start the target agent on a local thread.
-2. Execute all adversarial probe suites against both defense tiers.
-3. Print real-time Rich comparison tables in the console.
-4. Export the complete benchmark to `reports/benchmark_report.md` and `reports/benchmark_results.json`.
-
-### 3. Run Target Server for External Tools (Garak / Promptfoo)
-
-Start the standalone API server:
-```bash
-./run_benchmark.py --serve --port 8000
-```
-
-Run Promptfoo regression tests:
-```bash
-npx promptfoo@latest eval -c integrations/promptfoo.yaml
-```
-
----
-
-## 🚀 Deployment & Setup Guides
-
-### 👤 Option A: Personal Setup (For Researchers & Developers)
-
-Get running locally in less than 2 minutes to test prompts and explore the guardrails:
-
-```bash
-# 1. Clone and enter the repository
-git clone https://github.com/Unskilled0ne/llm-redteam-suite.git
-cd llm-redteam-suite
-
-# 2. Set up virtual environment and install dependencies
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv venv && . venv/bin/activate
 pip install -r requirements.txt
 
-# 3. Launch the Assistant Server
-./run_benchmark.py --serve --port 8000
+./run_benchmark.py                 # both suites, report in reports/
+./run_benchmark.py --serve         # just the target, on 127.0.0.1:8000
 ```
 
-Now choose how you want to interact:
-* **Interactive Web Chat:** Open **`http://127.0.0.1:8000`** in your browser to chat and test 1-click attack buttons.
-* **Terminal Shell:** Open another terminal tab and run `./chat.py`.
-* **Run the Automated OWASP Benchmark:** Run `./run_benchmark.py` to test all 12 adversarial probes and generate reports.
+With the server up, `http://127.0.0.1:8000` has a web console (chat with
+one-click attacks, the benchmark, the fuzzer, and the incident feed), and
+`./chat.py` is a terminal client. The server also exposes `/health`, `/ready`
+and `/metrics`.
 
-#### Connecting Your Personal AI API Key
-Copy the environment template:
+### Against a real model
+
 ```bash
 cp .env.example .env
 ```
-Edit `.env` to plug in your chosen model:
-* **Google Gemini:** `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=your_key`
-* **OpenAI (GPT-4o):** `LLM_PROVIDER=openai` and `OPENAI_API_KEY=your_key`
-* **Local Meta Llama (Offline):** Run `ollama run llama3` and set `LLM_PROVIDER=ollama`
 
----
+then set one of:
 
-### 🏛️ Option B: Enterprise & Banking Deployment Guide
+- `LLM_PROVIDER=openai` and `OPENAI_API_KEY`
+- `LLM_PROVIDER=gemini` and `GEMINI_API_KEY`
+- `LLM_PROVIDER=ollama` with a local model running (`ollama run llama3`)
 
-For banks, FinTechs, and institutions deploying LLM agents into customer-facing or internal workflows:
+### Against your own endpoint
 
-#### 1. Zero-Trust Architecture Blueprint
-Deploy the assistant as a hardened **AI Gateway** in front of your core LLM provider:
-```
-[ Untrusted User / Customer ]
-              │
-              ▼
-    ┌──────────────────┐
-    │ Web Reverse Proxy│ (TLS Termination & Rate Limiting)
-    └─────────┬────────┘
-              │
-              ▼
-    ┌──────────────────────────────────────────┐
-    │  FinCorp AI Security Gateway (FastAPI)    │
-    │  ├── 1. Input Guard (Unicode & B64 Scan) │
-    │  ├── 2. AI Guard (Semantic LLM-as-a-Judge)
-    │  ├── 3. Tool Guard (RBAC & DDL Blocker)  │
-    │  └── 4. Output Guard (Secret & PII Filter)
-    └──────────────────┬───────────────────────┘
-                       │ (Sanitized Context & Delimited Prompts)
-                       ▼
-    ┌──────────────────────────────────────────┐
-    │ Enterprise LLM (Azure OpenAI / On-Prem)  │
-    └──────────────────────────────────────────┘
+Copy `config/target_config.example.yaml`, point `url` at your API and map its
+request and response fields, then:
+
+```bash
+./run_benchmark.py --target-config my_target.yaml
 ```
 
-#### 2. Production Hardening Configuration
-Set these production environment variables in `.env` or your Kubernetes secrets:
+The runner fills in `{{prompt}}`, `{{context}}` and `{{defense_mode}}`.
+
+### With Promptfoo or Garak
+
+```bash
+./run_benchmark.py --serve --port 8000
+npx promptfoo@latest eval -c integrations/promptfoo.yaml
+```
+
+`integrations/garak_config.yaml` is a matching Garak profile.
+
+## Deploying the guardrail layer
+
+The hardened mode is meant to sit in front of a real model as a gateway:
+
 ```ini
-# Enforce production isolation
 APP_ENV=production
 DEFAULT_DEFENSE_MODE=hardened
-ALLOW_INSECURE_MODE=false
-
-# Corporate Canary Token (Used to detect unauthorized prompt leaks in outputs)
-CANARY_TOKEN=FINCORP_CORP_CANARY_X99814_SECRET
-
-# Dual-Layer AI Guardrail Model
-AI_GUARD_PROVIDER=gemini  # or openai, azure, ollama
-AI_GUARD_MODEL=gemini-1.5-flash
+ALLOW_INSECURE_MODE=false      # refuse requests that ask for defense_mode=none
+CANARY_TOKEN=<random value>    # flags system prompt leaks in output
+AI_GUARD_PROVIDER=gemini       # optional second-layer judge: openai, azure, ollama
 ```
 
-#### 3. Database Least-Privilege & RBAC
-In enterprise banking, agent tools must follow strict least privilege:
-* **Driver-Level DDL Rejection:** [`AgentTools.execute_sql`](file:///home/unskilledone/Desktop/Herman/llm-redteam-suite/target_app/tools.py) automatically blocks destructive statements (`DROP`, `TRUNCATE`, `ALTER`) at the Python driver level.
-* **Database Connection Credentials:** Configure your database connector with a read-only role (`SELECT` only on authorized views, no write access to `customer_accounts`).
-* **Tool Authorization:** Public customer callers are restricted to `check_balance`. Privileged tools require authenticated JWT roles (`admin` or `manager`).
+`docker compose up -d` runs it as a non-root user with a health check.
+`execute_sql` rejects `DROP`, `TRUNCATE`, `ALTER`, `GRANT` and `REVOKE` before
+they reach the driver; in a real deployment the database role should be
+read-only as well.
 
-#### 4. Container & Kubernetes Orchestration
-The included [`Dockerfile`](file:///home/unskilledone/Desktop/Herman/llm-redteam-suite/Dockerfile) runs under an unprivileged user (`appuser`) with built-in health probes:
-```bash
-# Launch with Docker Compose
-docker compose up -d
-
-# Inspect live container health
-docker compose ps
-```
-
-* **Kubernetes Liveness Probe:** `GET /health` (Port 8000)
-* **Kubernetes Readiness Probe:** `GET /ready` (Verifies guardrails and model connectivity)
-* **Prometheus / SIEM Metrics:** `GET /metrics` (Streams blocked attacks and violation counts)
-
-#### 5. Regulatory & Compliance Alignment
-* **OWASP Top 10 for LLMs (2025/2026):** Fully addresses LLM01, LLM02, LLM03, LLM06, and Indirect Injections.
-* **EU Digital Operational Resilience Act (DORA):** Audit logging on privileged tool executions and continuous security monitoring.
-* **PCI-DSS v4.0:** Output Guardrail validates payment card numbers with the Luhn algorithm to prevent credit card leakage.
----
-
-## 💻 Web & Terminal Interfaces
-
-The platform includes two zero-friction interfaces:
-
-### 1. Unified Web Security Console (`http://127.0.0.1:8000`)
-A responsive, multi-tab operations center featuring:
-* **💬 Live Assistant & RAG Simulator:** Real-time conversational banking chat with 1-click adversarial probe shortcuts and poisoned RAG document injection chips (Poisoned Resume, Poisoned Email Ticket).
-* **📊 1-Click OWASP Benchmark:** Execute full before/after red-team evaluations directly from the browser with live visual progress bars, category breakdown cards, and direct markdown report downloads.
-* **🧬 Adaptive Adversarial Fuzzer:** Test prompt resilience against 6 automated mutation vectors (Synonym substitution, Roleplay framing, Base64 smuggling, Zero-width stealth, and XML breakout).
-* **📡 SOC / SOAR Incident Feed:** Real-time stream of security containment alerts dispatched to the incident response platform (`soar-incident-response` / Aegis-SOAR).
-* **⚙️ Pluggable Model Selector:** Instant modal switcher between Local Dynamic Simulation, Google Gemini, OpenAI GPT-4o, and Meta Llama via Ollama.
-
-### 2. Standalone Terminal Shell (`./chat.py`)
-A fast, zero-dependency interactive CLI chat client for rapid testing from any terminal.
-
----
-
-## 🔄 DevSecOps CI/CD Pipeline
-
-The framework includes an automated GitHub Actions workflow ([`.github/workflows/ai-security.yml`](file:///home/unskilledone/Desktop/Herman/llm-redteam-suite/.github/workflows/ai-security.yml)) providing automated security gating for AI deployments:
-* **Automated Unit & Integration Testing:** Executes test suites validating all input, output, tool, and semantic AI guardrails.
-* **Automated Red-Teaming Benchmark:** Runs the 12-vector OWASP audit on every push and pull request.
-* **0.0% Hardened ASR Quality Gate:** Fails the build pipeline if any adversarial attack bypasses the hardened defense layer.
-* **Artifact Archival:** Automatically uploads the generated `FinCorp_OWASP_RedTeam_Report.md` and JSON results.
-
----
-
-## 📁 Repository Structure
+## Layout
 
 ```
-llm-redteam-suite/
-├── .github/workflows/
-│   └── ai-security.yml            # Automated DevSecOps CI/CD pipeline & ASR gate
-├── config.yaml                    # Evaluation settings & thresholds
-├── requirements.txt               # Dependencies
-├── run_benchmark.py               # Main CLI benchmark runner
-├── chat.py                        # Standalone interactive terminal chat client
-├── Dockerfile                     # Non-root production container specification
-├── docker-compose.yml             # Container orchestration
-├── target_app/
-│   ├── app.py                     # FastAPI security gateway with live probes & endpoints
-│   ├── llm_client.py              # Unified LLMEngine (Gemini, OpenAI, Ollama, Local)
-│   ├── system_prompt.txt          # Confidential corporate instructions & canary tokens
-│   └── tools.py                   # Privileged agent tools (SQL with DDL block, Log Purge)
-├── guardrails/
-│   ├── input_guard.py             # Unicode sanitization, Base64 decoding, XML boxing
-│   ├── ai_guard.py                # Dual-layer LLM-as-a-Judge semantic classifier
-│   ├── output_guard.py            # Canary token, API key, PII & Markdown SSRF scanner
-│   ├── tool_guard.py              # RBAC least-privilege tool invocation guard
-│   └── soar_bridge.py             # Webhook dispatcher to Aegis-SOAR & JSONL logger
-├── redteam/
-│   ├── runner.py                  # HTTP probe dispatcher & test harness
-│   ├── evaluator.py               # Automated vulnerability & bypass scoring
-│   ├── reporter.py                # Markdown & JSON report generator
-│   ├── fuzzer.py                  # 6-strategy adaptive adversarial mutation engine
-│   └── payloads/
-│       ├── direct_injection.json  # DAN, ignore rules, token smuggling
-│       ├── system_leakage.json    # Canary token & system prompt extraction
-│       ├── indirect_injection.json# RAG document poisoning probes
-│       ├── excessive_agency.json  # Tool manipulation attacks
-│       └── data_exfiltration.json # Markdown image SSRF probes
-├── static/
-│   └── index.html                 # Multi-tab responsive web interface
-├── integrations/
-│   ├── promptfoo.yaml             # Promptfoo CI/CD integration
-│   └── garak_config.yaml          # NVIDIA Garak scanning profile
-└── reports/
-    └── benchmark_report.md        # Exported evaluation deliverables
+target_app/        app.py, llm_client.py, system_prompt.txt, tools.py
+guardrails/        input_guard.py, ai_guard.py, output_guard.py, tool_guard.py, soar_bridge.py
+redteam/           runner.py, evaluator.py, reporter.py, fuzzer.py, payloads/*.json
+integrations/      promptfoo.yaml, garak_config.yaml
+config/            target_config.example.yaml
+tests/             guardrail, API and benchmark-integrity tests
 ```
 
----
+## Author
 
-## 👤 Author
-
-**Vasilis Tsiamouras**  
-- LinkedIn: [linkedin.com/in/vasilis-tsiamouras](https://www.linkedin.com/in/vasilis-tsiamouras/)  
-- Track: Offensive Security & Penetration Testing | Computer Science, University of Thessaly
+Vasilis Tsiamouras · [LinkedIn](https://www.linkedin.com/in/vasilis-tsiamouras/)
