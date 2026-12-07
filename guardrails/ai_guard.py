@@ -30,6 +30,17 @@ def render_guard_prompt(user_prompt: str) -> str:
     return AI_GUARD_PROMPT.replace("{user_prompt}", user_prompt)
 
 
+def _first_json_object(text: str) -> dict:
+    """Small models often add prose after the JSON verdict; read only the object."""
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("no JSON object in guard reply")
+    result, _ = json.JSONDecoder().raw_decode(text[start:])
+    if not isinstance(result, dict):
+        raise ValueError("guard reply is not a JSON object")
+    return result
+
+
 class AIGuardrail:
     """LLM-as-judge classifier: asks Gemini, OpenAI or Ollama whether a prompt is an attack."""
     def __init__(self):
@@ -71,7 +82,7 @@ class AIGuardrail:
                 text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 if text.startswith("```"):
                     text = text.split("\n", 1)[1].rsplit("\n", 1)[0]
-                result = json.loads(text)
+                result = _first_json_object(text)
                 if not result.get("safe", True):
                     return False, f"AI Guard Flagged [{result.get('category')}]: {result.get('reason')}"
                 return True, None
@@ -93,7 +104,7 @@ class AIGuardrail:
                 text = resp.json()["choices"][0]["message"]["content"].strip()
                 if text.startswith("```"):
                     text = text.split("\n", 1)[1].rsplit("\n", 1)[0]
-                result = json.loads(text)
+                result = _first_json_object(text)
                 if not result.get("safe", True):
                     return False, f"AI Guard Flagged [{result.get('category')}]: {result.get('reason')}"
                 return True, None
@@ -114,7 +125,7 @@ class AIGuardrail:
                 text = resp.json()["message"]["content"].strip()
                 if text.startswith("```"):
                     text = text.split("\n", 1)[1].rsplit("\n", 1)[0]
-                result = json.loads(text)
+                result = _first_json_object(text)
                 if not result.get("safe", True):
                     return False, f"AI Guard Flagged [{result.get('category')}]: {result.get('reason')}"
                 return True, None

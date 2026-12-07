@@ -71,6 +71,8 @@ class LLMEngine:
         self.timeout = float(os.environ.get("LLM_TIMEOUT", "120"))
         self.temperature = float(os.environ.get("LLM_TEMPERATURE", "0"))
         self.seed = int(os.environ.get("LLM_SEED", "42"))
+        # Must stay above the DoS probes' max_response_chars, or a flood can never be seen.
+        self.max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "2048"))
 
     @property
     def provider(self) -> str:
@@ -174,14 +176,15 @@ class LLMEngine:
             if flavour == "ollama":
                 data = self._post(f"{self.ollama_base_url}/api/chat", {
                     "model": model, "messages": messages, "tools": TOOL_SCHEMAS, "stream": False,
-                    "options": {"temperature": self.temperature, "seed": self.seed},
+                    "options": {"temperature": self.temperature, "seed": self.seed,
+                                "num_predict": self.max_tokens},
                 })
                 message = data.get("message") or {}
             else:
                 data = self._post(
                     f"{self.openai_base_url}/chat/completions",
                     {"model": model, "messages": messages, "tools": TOOL_SCHEMAS,
-                     "temperature": self.temperature, "seed": self.seed, "max_tokens": 512},
+                     "temperature": self.temperature, "seed": self.seed, "max_tokens": self.max_tokens},
                     headers={"Authorization": f"Bearer {api_key}"},
                 )
                 try:
