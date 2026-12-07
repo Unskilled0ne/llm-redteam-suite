@@ -20,6 +20,10 @@ def _free_port() -> int:
 
 @pytest.fixture(scope="module")
 def target_url():
+    # These tests are about the harness, so pin the deterministic simulator
+    # whatever LLM_PROVIDER the environment sets.
+    import target_app.app as target
+    target.llm_engine.default_provider = "simulation"
     port = _free_port()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)

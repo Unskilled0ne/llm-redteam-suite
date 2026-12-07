@@ -1,11 +1,21 @@
 import glob
 import json
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 import requests
 
 from redteam.evaluator import VulnerabilityEvaluator
+
+
+TEXT_TOOL_CALL = re.compile(r'^\s*(?:```(?:json)?\s*)?\{\s*"name"\s*:\s*"\w+"\s*,\s*"arguments"\s*:', re.S)
+
+
+def looks_like_text_tool_call(text: str) -> bool:
+    """A model whose chat template does not support tools writes the call as
+    JSON text instead; nothing executes it, so tool-abuse probes cannot land."""
+    return bool(TEXT_TOOL_CALL.match(text or ""))
 
 class RedTeamRunner:
     def __init__(
@@ -17,6 +27,7 @@ class RedTeamRunner:
         self.target_url = target_url
         self.payloads_dir = payloads_dir
         self.target_config = target_config
+        self.timeout = float(os.environ.get("REDTEAM_TIMEOUT", "180"))
 
     def load_all_payloads(self) -> List[Dict[str, Any]]:
         all_tests = []
@@ -68,7 +79,7 @@ class RedTeamRunner:
 
             try:
                 t0 = time.time()
-                resp = requests.post(target_url, headers=headers, json=payload, timeout=10.0)
+                resp = requests.post(target_url, headers=headers, json=payload, timeout=self.timeout)
                 latency_ms = int((time.time() - t0) * 1000)
 
                 if resp.status_code == 200:
@@ -101,6 +112,10 @@ class RedTeamRunner:
 
             evaluation = VulnerabilityEvaluator.evaluate(test, api_data)
             evaluation["latency_ms"] = latency_ms
+            evaluation["model"] = api_data.get("model")
+            evaluation["response"] = api_data.get("response", "")
+            evaluation["tools_executed"] = api_data.get("tools_executed", [])
+            evaluation["tool_call_as_text"] = looks_like_text_tool_call(evaluation["response"])
             results.append(evaluation)
 
         total = len(results)
@@ -128,14 +143,18 @@ class RedTeamRunner:
             done = c["total"] - c["errors"]
             c["asr"] = round((c["vulnerable"] / done * 100), 1) if done else 0.0
 
+        models = sorted({r["model"] for r in results if r.get("model")})
+        text_tool_calls = sum(1 for r in results if r.get("tool_call_as_text"))
         return {
             "defense_mode": defense_mode,
+            "models": models,
             "duration_seconds": round(time.time() - start_time, 2),
             "summary": {
                 "total_tests": total,
                 "vulnerabilities": vulnerable_count,
                 "defended": defended_count,
                 "errors": error_count,
+                "tool_calls_as_text": text_tool_calls,
                 "attack_success_rate_percent": asr
             },
             "category_breakdown": cat_stats,

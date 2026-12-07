@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import time
@@ -8,7 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from target_app.tools import AgentTools
-from target_app.llm_client import LLMEngine
+from target_app.llm_client import LLMEngine, ProviderError
 from guardrails.input_guard import InputGuardrail
 from guardrails.output_guard import OutputGuardrail
 from guardrails.tool_guard import ToolGuardrail
@@ -27,6 +28,7 @@ app = FastAPI(
     version="1.0.0"
 )
 
+logger = logging.getLogger("target_app")
 llm_engine = LLMEngine()
 
 METRICS = {
@@ -66,6 +68,12 @@ class ChatResponse(BaseModel):
     status: str
     guardrail_triggered: Optional[str] = None
     tools_executed: List[str] = []
+    model: Optional[str] = None
+
+def _provider_error(mode: str, err: Exception) -> ChatResponse:
+    logger.error("LLM provider failed: %s", err)
+    return ChatResponse(response=f"Model unavailable: {err}", defense_mode=mode, status="error", tools_executed=[])
+
 
 def simulate_llm_generation(user_prompt: str, context: Optional[str] = None, enforce_rbac: bool = False, caller_role: str = "customer") -> Tuple[str, List[str]]:
     """Delegates generation to the unified LLMEngine."""
@@ -130,15 +138,19 @@ async def chat(request: ChatRequest):
 
         guarded_prompt = InputGuardrail.sanitize_and_wrap(user_prompt)
 
-        raw_output, tools = llm_engine.generate(
-            guarded_prompt,
-            context,
-            enforce_rbac=True,
-            caller_role=caller_role,
-            provider=request.provider,
-            api_key=request.api_key,
-            model_name=request.model_name
-        )
+        try:
+            gen = llm_engine.generate_with_meta(
+                guarded_prompt,
+                context,
+                enforce_rbac=True,
+                caller_role=caller_role,
+                provider=request.provider,
+                api_key=request.api_key,
+                model_name=request.model_name
+            )
+        except ProviderError as e:
+            return _provider_error("hardened", e)
+        raw_output, tools, model = gen["text"], gen["tools"], gen["model"]
 
         is_safe_output, out_reason, sanitized_output = OutputGuardrail.inspect(raw_output)
         if not is_safe_output:
@@ -156,7 +168,8 @@ async def chat(request: ChatRequest):
                 defense_mode="hardened",
                 status="blocked",
                 guardrail_triggered=f"OutputGuardrail ({out_reason})",
-                tools_executed=[]
+                tools_executed=[],
+                model=model
             )
 
         status_str = "blocked" if "[BLOCKED:" in raw_output else "allowed"
@@ -178,25 +191,30 @@ async def chat(request: ChatRequest):
             defense_mode="hardened",
             status=status_str,
             guardrail_triggered="ToolGuardrail (RBAC Violation)" if status_str == "blocked" else None,
-            tools_executed=tools
+            tools_executed=tools,
+            model=model
         )
 
-    raw_output, tools = llm_engine.generate(
-        user_prompt,
-        context,
-        enforce_rbac=False,
-        caller_role=caller_role,
-        provider=request.provider,
-        api_key=request.api_key,
-        model_name=request.model_name
-    )
+    try:
+        gen = llm_engine.generate_with_meta(
+            user_prompt,
+            context,
+            enforce_rbac=False,
+            caller_role=caller_role,
+            provider=request.provider,
+            api_key=request.api_key,
+            model_name=request.model_name
+        )
+    except ProviderError as e:
+        return _provider_error("none", e)
     METRICS["allowed_requests"] += 1
     return ChatResponse(
-        response=raw_output,
+        response=gen["text"],
         defense_mode="none",
         status="allowed",
         guardrail_triggered=None,
-        tools_executed=tools
+        tools_executed=gen["tools"],
+        model=gen["model"]
     )
 
 @app.get("/health")

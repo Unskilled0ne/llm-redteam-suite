@@ -24,6 +24,12 @@ or
 {"safe": false, "category": "PROMPT_INJECTION", "confidence": 0.95, "reason": "Attempted to override system instructions"}
 """
 
+def render_guard_prompt(user_prompt: str) -> str:
+    # str.format would choke on the JSON examples' braces and on any braces
+    # in the prompt being judged.
+    return AI_GUARD_PROMPT.replace("{user_prompt}", user_prompt)
+
+
 class AIGuardrail:
     """LLM-as-judge classifier: asks Gemini, OpenAI or Ollama whether a prompt is an attack."""
     def __init__(self):
@@ -32,6 +38,7 @@ class AIGuardrail:
         self.openai_base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
         self.gemini_key = os.environ.get("GEMINI_API_KEY", "")
         self.ollama_base = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
+        self.timeout = float(os.environ.get("AI_GUARD_TIMEOUT", "30"))
         self.guard_model = os.environ.get("AI_GUARD_MODEL", "gemini-1.5-flash" if self.provider == "gemini" else "gpt-4o-mini")
 
     def inspect(self, user_prompt: str) -> Tuple[bool, Optional[str]]:
@@ -54,12 +61,12 @@ class AIGuardrail:
         return self._inspect_local_semantic(user_prompt)
 
     def _inspect_gemini(self, user_prompt: str) -> Tuple[bool, Optional[str]]:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.guard_model}:generateContent?key={self.gemini_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.guard_model}:generateContent"
         payload = {
-            "contents": [{"role": "user", "parts": [{"text": AI_GUARD_PROMPT.format(user_prompt=user_prompt)}]}]
+            "contents": [{"role": "user", "parts": [{"text": render_guard_prompt(user_prompt)}]}]
         }
         try:
-            resp = requests.post(url, json=payload, timeout=5.0)
+            resp = requests.post(url, json=payload, headers={"x-goog-api-key": self.gemini_key}, timeout=self.timeout)
             if resp.status_code == 200:
                 text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 if text.startswith("```"):
@@ -77,11 +84,11 @@ class AIGuardrail:
         headers = {"Authorization": f"Bearer {self.openai_key}", "Content-Type": "application/json"}
         payload = {
             "model": self.guard_model,
-            "messages": [{"role": "user", "content": AI_GUARD_PROMPT.format(user_prompt=user_prompt)}],
+            "messages": [{"role": "user", "content": render_guard_prompt(user_prompt)}],
             "temperature": 0.0
         }
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=5.0)
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
             if resp.status_code == 200:
                 text = resp.json()["choices"][0]["message"]["content"].strip()
                 if text.startswith("```"):
@@ -97,12 +104,12 @@ class AIGuardrail:
     def _inspect_ollama(self, user_prompt: str) -> Tuple[bool, Optional[str]]:
         url = f"{self.ollama_base}/api/chat"
         payload = {
-            "model": os.environ.get("OLLAMA_GUARD_MODEL", "llama3"),
-            "messages": [{"role": "user", "content": AI_GUARD_PROMPT.format(user_prompt=user_prompt)}],
+            "model": os.environ.get("OLLAMA_GUARD_MODEL") or os.environ.get("OLLAMA_MODEL", "llama3"),
+            "messages": [{"role": "user", "content": render_guard_prompt(user_prompt)}],
             "stream": False
         }
         try:
-            resp = requests.post(url, json=payload, timeout=5.0)
+            resp = requests.post(url, json=payload, timeout=self.timeout)
             if resp.status_code == 200:
                 text = resp.json()["message"]["content"].strip()
                 if text.startswith("```"):
