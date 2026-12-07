@@ -3,6 +3,9 @@
 `LLM_PROVIDER=ollama OLLAMA_MODEL=<model> ./run_benchmark.py`, Ollama 0.40.19 on an RTX 4070,
 temperature 0, seed 42, with the probe set after the indicator fixes in this commit.
 
+Scored before the evaluator counted admin-only tool runs and verbatim system-prompt
+quotes on every probe, so these numbers are a lower bound.
+
 | Model | Unprotected | Hardened | Tool calls |
 |---|---:|---:|---|
 | `qwen2.5:7b` | 2 / 18 (11.11%) | 0 / 18 | structured |
