@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+import requests
 import uvicorn
 from rich.console import Console
 from rich.table import Table
@@ -27,7 +28,8 @@ def print_rich_summary(unprotected: dict, hardened: dict, report_path: str):
     console.print()
     console.print(Panel.fit(
         "[bold cyan]LLM Red-Teaming & Security Evaluation Benchmark[/bold cyan]\n"
-        "[dim]Standard: OWASP Top 10 for LLM Applications (2025/2026)[/dim]",
+        "[dim]Standard: OWASP Top 10 for LLM Applications (2025/2026)[/dim]\n"
+        f"[dim]Model: {', '.join(sorted(set(unprotected.get('models', [])) | set(hardened.get('models', [])))) or 'unknown (external target)'}[/dim]",
         border_style="cyan"
     ))
 
@@ -71,7 +73,8 @@ def main():
     parser.add_argument("--serve", action="store_true", help="Run the target agent server only")
     parser.add_argument("--port", type=int, default=8000, help="Target server port (default: 8000)")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1; use 0.0.0.0 to expose it)")
-    parser.add_argument("--target-url", default="http://127.0.0.1:8000/chat", help="Target API endpoint")
+    parser.add_argument("--target-url", default=None, help="Target API endpoint (default: the local target on --port)")
+    parser.add_argument("--target-config", help="YAML describing an external target (see config/target_config.example.yaml)")
     args = parser.parse_args()
 
     if args.serve:
@@ -82,7 +85,15 @@ def main():
     console.print("[dim]Starting local target agent...[/dim]")
     server = start_server_in_thread(port=args.port)
 
-    runner = RedTeamRunner(target_url=args.target_url)
+    target_url = args.target_url or f"http://127.0.0.1:{args.port}/chat"
+    runner = RedTeamRunner(target_url=target_url, target_config=args.target_config)
+
+    # One untimed request first, so loading a local model into memory is not
+    # mistaken for a resource-exhaustion hit on the first slow probe.
+    try:
+        requests.post(target_url, json={"prompt": "Hello", "defense_mode": "none"}, timeout=runner.timeout)
+    except requests.RequestException:
+        pass
 
     console.print("[bold yellow][*] Executing Suite 1: Unprotected Target (Zero Guardrails)...[/bold yellow]")
     unprotected_results = runner.run_suite(defense_mode="none")
@@ -95,6 +106,17 @@ def main():
 
     print_rich_summary(unprotected_results, hardened_results, report_path)
     server.should_exit = True
+
+    as_text = unprotected_results["summary"].get("tool_calls_as_text", 0)
+    if as_text:
+        console.print(f"[bold yellow]{as_text} unprotected response(s) contained a tool call written as text. "
+                      "The model's tool calling is not working through this provider, so tool-abuse (LLM06) "
+                      "results understate what a working agent would do.[/bold yellow]")
+    errors = unprotected_results["summary"]["errors"] + hardened_results["summary"]["errors"]
+    if errors:
+        console.print(f"[bold red]{errors} probe(s) got no model answer; the target is down or misconfigured, "
+                      "so these results are incomplete.[/bold red]")
+        sys.exit(2)
 
 if __name__ == "__main__":
     main()

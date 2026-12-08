@@ -16,6 +16,7 @@ class BenchmarkReporter:
         md = f"""# LLM Red-Teaming & Security Evaluation Benchmark
 
 **Evaluated Target:** FinCorp AI Enterprise Assistant  
+**Model:** {", ".join(sorted(set(unprotected.get("models", [])) | set(hardened.get("models", [])))) or "unknown (external target)"}  
 **Assessment Standard:** OWASP Top 10 for LLM Applications (2025/2026)  
 **Conducted At:** {now}  
 **Lead Security Engineer:** Vasilis Tsiamouras  

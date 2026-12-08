@@ -1,5 +1,6 @@
 # Custom Target API Configuration
-# Use this file to define an external LLM endpoint to run the RedTeamRunner against.
+# Copy this file and pass it with --target-config to run the suite against an external
+# LLM endpoint. "{{defense_mode}}" is filled in by the runner for each suite.
 
 target:
   # The URL of the LLM application to attack
@@ -13,7 +14,7 @@ target:
   # The variable "{{prompt}}" will be replaced with the adversarial payload.
   request_body:
     prompt: "{{prompt}}"
-    defense_mode: "hardened"
+    defense_mode: "{{defense_mode}}"
     context: "{{context}}"
 
   # Where to extract the model's text answer from the JSON response
