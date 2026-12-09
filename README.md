@@ -1,3 +1,5 @@
+> **Moved.** This project now lives in [`ai-redteam/llm-redteam-suite`](https://github.com/Unskilled0ne/ai-redteam/tree/main/llm-redteam-suite) with its full history. This repository is archived.
+
 # llm-redteam-suite
 
 Red-teams an LLM application against the OWASP Top 10 for LLM Applications:
